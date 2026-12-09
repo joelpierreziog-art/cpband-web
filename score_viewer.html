@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sheet Music Preview — OpenSheetMusicDisplay</title>
+  <script src="opensheetmusicdisplay.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #f8fafc;
+      color: #1e293b;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    }
+    .title-area {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 15px;
+      font-weight: 600;
+      color: #0f172a;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      background: #e0f2fe;
+      color: #0369a1;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      letter-spacing: 0.5px;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    button {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #334155;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+    button:hover {
+      background: #f1f5f9;
+      border-color: #94a3b8;
+    }
+    button.primary {
+      background: #2563eb;
+      border-color: #1d4ed8;
+      color: #ffffff;
+    }
+    button.primary:hover {
+      background: #1d4ed8;
+    }
+    .zoom-level {
+      font-size: 12px;
+      font-weight: 600;
+      color: #64748b;
+      min-width: 44px;
+      text-align: center;
+    }
+    #osmd-container {
+      flex: 1;
+      padding: 24px;
+      display: flex;
+      justify-content: center;
+      overflow: auto;
+      background: #ffffff;
+      margin: 16px;
+      border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+      min-height: 400px;
+    }
+    #osmd-container svg {
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+      background: #ffffff;
+    }
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 60px 20px;
+      text-align: center;
+      color: #64748b;
+      gap: 12px;
+    }
+    .empty-state svg {
+      width: 48px;
+      height: 48px;
+      color: #94a3b8;
+    }
+    .loading-spinner {
+      border: 3px solid #e2e8f0;
+      border-top: 3px solid #2563eb;
+      border-radius: 50%;
+      width: 28px;
+      height: 28px;
+      animation: spin 0.8s linear infinite;
+      margin-bottom: 8px;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    body.dark {
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    body.dark header {
+      background: #1e293b;
+      border-color: #334155;
+    }
+    body.dark .title-area {
+      color: #f8fafc;
+    }
+    body.dark button {
+      background: #1e293b;
+      border-color: #475569;
+      color: #e2e8f0;
+    }
+    body.dark button:hover {
+      background: #334155;
+    }
+    body.dark #osmd-container {
+      background: #1e293b;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+    }
+    body.dark #osmd-container svg {
+      filter: invert(0.92) hue-rotate(180deg);
+    }
+    @media print {
+      header { display: none !important; }
+      body { background: white !important; }
+      #osmd-container { margin: 0 !important; padding: 0 !important; box-shadow: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title-area">
+      <span class="badge">OSMD</span>
+      <span id="score-title">Sheet Music Preview</span>
+    </div>
+    <div class="toolbar">
+      <button onclick="changeZoom(-0.1)" title="Zoom Out">−</button>
+      <span class="zoom-level" id="zoom-text">100%</span>
+      <button onclick="changeZoom(0.1)" title="Zoom In">+</button>
+      <button onclick="toggleDarkMode()" id="btn-theme" title="Toggle Dark/Light Mode">🌙</button>
+      <button onclick="window.print()" title="Print Score">🖨️ Print</button>
+      <button class="primary" onclick="loadFromClipboard()" title="Paste MusicXML">📋 Paste XML</button>
+    </div>
+  </header>
+
+  <div class="empty-state" id="loading-state">
+    <div class="loading-spinner"></div>
+    <p id="status-message">Loading OpenSheetMusicDisplay…</p>
+  </div>
+  <div class="empty-state" id="error-state" style="display: none;">
+    <p style="color: #ef4444; font-weight: 600;">Failed to render MusicXML score</p>
+    <p id="error-detail" style="font-size: 13px;"></p>
+  </div>
+  <div id="osmd-container"></div>
+
+  <script>
+    let osmd = null;
+    let currentZoom = 1.0;
+    let isDarkMode = false;
+    let loadedXml = null;
+
+    function showStatus(msg) {
+      const loading = document.getElementById('loading-state');
+      const status = document.getElementById('status-message');
+      const errBox = document.getElementById('error-state');
+      if (errBox) errBox.style.display = 'none';
+      if (status) status.textContent = msg;
+      if (loading) loading.style.display = 'flex';
+    }
+
+    function hideStatus() {
+      const loading = document.getElementById('loading-state');
+      if (loading) loading.style.display = 'none';
+    }
+
+    function showError(msg) {
+      hideStatus();
+      const errBox = document.getElementById('error-state');
+      const errDetail = document.getElementById('error-detail');
+      if (errDetail) errDetail.textContent = String(msg || 'Unknown error');
+      if (errBox) errBox.style.display = 'flex';
+    }
+
+    function initOsmd() {
+      if (typeof opensheetmusicdisplay === 'undefined') {
+        showError('OpenSheetMusicDisplay library not loaded.');
+        return false;
+      }
+      const container = document.getElementById('osmd-container');
+      osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay(container, {
+        autoResize: true,
+        backend: 'svg',
+        drawTitle: true,
+        drawSubtitle: true,
+        drawComposer: true,
+        drawLyricist: true,
+        drawPartNames: true,
+        drawPartAbbreviations: true,
+        drawMeasureNumbers: true,
+        drawingParameters: 'default',
+      });
+      return true;
+    }
+
+    async function renderScore(xmlString, title) {
+      if (!osmd) {
+        if (!initOsmd()) return;
+      }
+      try {
+        showStatus('Rendering sheet music…');
+        loadedXml = xmlString;
+        if (title) {
+          document.getElementById('score-title').textContent = title;
+        }
+        await osmd.load(xmlString);
+        osmd.zoom = currentZoom;
+        await osmd.render();
+        hideStatus();
+      } catch (err) {
+        console.error('OSMD Render Error:', err);
+        showError(err && err.message ? err.message : err);
+      }
+    }
+
+    function changeZoom(delta) {
+      currentZoom = Math.max(0.4, Math.min(2.5, currentZoom + delta));
+      document.getElementById('zoom-text').textContent = Math.round(currentZoom * 100) + '%';
+      if (osmd && loadedXml) {
+        osmd.zoom = currentZoom;
+        osmd.render();
+      }
+    }
+
+    function toggleDarkMode() {
+      isDarkMode = !isDarkMode;
+      document.body.classList.toggle('dark', isDarkMode);
+      document.getElementById('btn-theme').textContent = isDarkMode ? '☀️' : '🌙';
+    }
+
+    async function loadFromClipboard() {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && (text.includes('<score-partwise') || text.includes('<score-timewise') || text.includes('<?xml'))) {
+          renderScore(text, 'Pasted Score');
+        } else {
+          alert('Clipboard does not contain valid MusicXML text.');
+        }
+      } catch (e) {
+        const manual = prompt('Paste your MusicXML code here:');
+        if (manual) renderScore(manual, 'Score');
+      }
+    }
+
+    // Window message listener for parent frame communication
+    window.addEventListener('message', (event) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.data && typeof event.data === 'object') {
+        if (event.data.type === 'load_xml' && event.data.xml) {
+          renderScore(event.data.xml, event.data.title || 'Score');
+        }
+      }
+    });
+
+    // Check localStorage or URL query parameters
+    window.addEventListener('DOMContentLoaded', async () => {
+      initOsmd();
+
+      const params = new URLSearchParams(window.location.search);
+      const urlXml = params.get('xml');
+      const fileUrl = params.get('file');
+
+      if (urlXml) {
+        try {
+          renderScore(urlXml, 'MusicXML Score');
+          return;
+        } catch (_) {}
+      }
+
+      if (fileUrl) {
+        try {
+          const resolved = new URL(fileUrl, window.location.href);
+          if (resolved.origin === window.location.origin &&
+              (resolved.protocol === 'http:' || resolved.protocol === 'https:')) {
+            const resp = await fetch(resolved.href);
+            const text = await resp.text();
+            renderScore(text, resolved.pathname.split('/').pop() || 'Score');
+            return;
+          }
+        } catch (_) {}
+      }
+
+      const stored = localStorage.getItem('cpband_preview_xml');
+      const storedTitle = localStorage.getItem('cpband_preview_title');
+      if (stored && stored.length > 50) {
+        renderScore(stored, storedTitle || 'Score');
+        return;
+      }
+
+      showStatus('OpenSheetMusicDisplay Ready — select a score in CP Band, or click "Paste XML".');
+    });
+  </script>
+</body>
+</html>
