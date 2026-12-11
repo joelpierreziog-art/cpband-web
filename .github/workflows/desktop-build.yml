@@ -1,0 +1,120 @@
+name: Desktop builds (bridge)
+
+# GitHub Actions on this public repository are free, while the private cpband
+# repository is temporarily blocked by its account's Actions spending limit.
+# The job clones the private repo through a read-only deploy key stored as a
+# secret, builds the desktop apps, and never publishes the source.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch of the private cpband repository
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - name: Checkout bridge
+        uses: actions/checkout@v4
+
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.CPBAND_DEPLOY_KEY }}
+
+      - name: Clone cpband
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch "${{ inputs.ref }}" git@github.com:joelpierreziog-art/cpband.git source
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Build and install
+        shell: pwsh
+        run: ./source/scripts/install_windows.ps1
+
+      - name: Package the app
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "$env:LOCALAPPDATA\CPBand\app\*" `
+            -DestinationPath "cpband-windows.zip" -Force
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpband-windows
+          path: cpband-windows.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    steps:
+      - name: Checkout bridge
+        uses: actions/checkout@v4
+
+      - name: Set up SSH agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.CPBAND_DEPLOY_KEY }}
+
+      - name: Clone cpband
+        run: git clone --depth 1 --branch "${{ inputs.ref }}" git@github.com:joelpierreziog-art/cpband.git source
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Use CocoaPods for plugin resolution
+        working-directory: source
+        run: flutter config --no-enable-swift-package-manager
+
+      - name: Build and package
+        working-directory: source
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter build macos --release
+          flutter build web --release
+          bash scripts/build_relay.sh build/band-relay
+          APP="build/macos/Build/Products/Release/cpband.app"
+          test -d "$APP"
+          cp build/band-relay "$APP/Contents/MacOS/band-relay"
+          chmod +x "$APP/Contents/MacOS/band-relay"
+          rm -rf "$APP/Contents/Resources/web"
+          mkdir -p "$APP/Contents/Resources/web"
+          cp -R build/web/. "$APP/Contents/Resources/web/"
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" \
+            "../cpband-macos-${{ matrix.arch }}.zip"
+
+      - name: Upload macOS build
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpband-macos-${{ matrix.arch }}
+          path: cpband-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
